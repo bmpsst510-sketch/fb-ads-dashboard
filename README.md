@@ -1,5 +1,7 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+要把 `/bokun` 用私密連結分享給朋友（其他頁面不上線），看 [SHARE.md](./SHARE.md)。本機開發不要設定 `SHARE_MODE`。
+
 ## Getting Started
 
 First, run the development server:

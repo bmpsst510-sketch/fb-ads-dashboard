@@ -1,13 +1,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import type { LiveSnapshot } from "./bokun-normalize";
+import { isShareMode } from "./share-gate";
 
 /**
  * Bokun 分析查詢層。
  *
- * 資料由 scripts/sync-bokun.mjs 事先鏡像到 data/bokun.db。頁面永遠只查本地。
- * 為什麼要鏡像：Bokun booking-search API **一頁硬 cap 50 筆**（不管送什麼分頁參數都被
- * 忽略），要拿完只能切時間區間；即時查會慢且不穩，先同步後查詢最乾淨。
+ * 本機（SHARE_MODE 沒開）：資料由 scripts/sync-bokun.mjs 事先鏡像到 data/bokun.db，
+ * 頁面只查本地。Bokun booking-search 一頁硬 cap 50 筆，即時查又慢又不穩。
+ *
+ * 分享部署（SHARE_MODE 開）：伺服器沒有持久磁碟，改為唯讀向 Bokun 拉一份快照、
+ * 放進記憶體裡的 SQLite，下面的 SQL 完全同一套。見 src/lib/bokun-live.ts。
  *
  * 幣別：帳號目前是 USD。查詢會回傳期間內最主要的幣別，前端動態格式化（跟 HQ Rental 一致）。
  *
@@ -18,7 +22,7 @@ const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 const DB_PATH = path.join(process.cwd(), "data", "bokun.db");
 
 let _db: DatabaseSyncType | null = null;
-function db() {
+function fileDb(): DatabaseSyncType {
   if (!_db) {
     if (!fs.existsSync(DB_PATH)) {
       throw new Error("找不到 data/bokun.db，請先執行：npm run sync:bokun");
@@ -26,6 +30,74 @@ function db() {
     _db = new DatabaseSync(DB_PATH, { readOnly: true });
   }
   return _db;
+}
+
+const SNAPSHOT_SCHEMA = `
+  CREATE TABLE bookings (
+    id TEXT PRIMARY KEY,
+    created_date TEXT,
+    currency TEXT,
+    channel_type TEXT,
+    channel_title TEXT,
+    sales_segment TEXT,
+    amount_due REAL NOT NULL DEFAULT 0,
+    amount_paid REAL NOT NULL DEFAULT 0
+  );
+  CREATE TABLE booking_products (
+    id TEXT PRIMARY KEY,
+    booking_id TEXT NOT NULL,
+    product_id TEXT,
+    product_title TEXT,
+    amount_due REAL NOT NULL DEFAULT 0,
+    num_people INTEGER NOT NULL DEFAULT 0,
+    status TEXT,
+    start_date TEXT
+  );
+  CREATE TABLE sync_state (
+    key TEXT PRIMARY KEY,
+    value TEXT
+  );
+`;
+
+/** In-memory copy of a live snapshot. Callers close it when they are done. */
+export function openSnapshotDb(snap: LiveSnapshot): DatabaseSyncType {
+  const d = new DatabaseSync(":memory:") as DatabaseSyncType;
+  d.exec(SNAPSHOT_SCHEMA);
+  const insB = d.prepare(
+    `INSERT INTO bookings
+       (id, created_date, currency, channel_type, channel_title, sales_segment, amount_due, amount_paid)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insP = d.prepare(
+    `INSERT INTO booking_products
+       (id, booking_id, product_id, product_title, amount_due, num_people, status, start_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const insS = d.prepare(`INSERT INTO sync_state (key, value) VALUES (?, ?)`);
+  d.exec("BEGIN");
+  for (const b of snap.bookings) {
+    insB.run(
+      b.id, b.created_date, b.currency, b.channel_type, b.channel_title,
+      b.sales_segment, b.amount_due, b.amount_paid
+    );
+  }
+  for (const p of snap.products) {
+    insP.run(
+      p.id, p.booking_id, p.product_id, p.product_title,
+      p.amount_due, p.num_people, p.status, p.start_date
+    );
+  }
+  insS.run("last_sync", snap.fetchedAt);
+  d.exec("COMMIT");
+  return d;
+}
+
+async function readDb(): Promise<{ d: DatabaseSyncType; close: () => void }> {
+  if (!isShareMode()) return { d: fileDb(), close: () => {} };
+  const { loadSharedSnapshot } = await import("./bokun-live");
+  const snap = await loadSharedSnapshot();
+  const d = openSnapshotDb(snap);
+  return { d, close: () => d.close() };
 }
 
 export type Range = { since: string; until: string }; // YYYY-MM-DD (created_date)
@@ -111,8 +183,7 @@ function channelDisplay(title: string | null, type: string | null): string {
   return title || type || "（未指定通路）";
 }
 
-export function analyze(range: Range): Analysis {
-  const d = db();
+export function analyzeDb(d: DatabaseSyncType, range: Range): Analysis {
 
   // 訂單：以「建立日」落在區間內的為主體
   const bookings = d.prepare(
@@ -263,6 +334,15 @@ export function analyze(range: Range): Analysis {
   return { currency, kpi, daily: dailyArr, products, channels };
 }
 
+export async function analyze(range: Range): Promise<Analysis> {
+  const { d, close } = await readDb();
+  try {
+    return analyzeDb(d, range);
+  } finally {
+    close();
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /*  月度分析（給「每月下單 vs 營收 vs 廣告花費」區塊用）                   */
 /*                                                                      */
@@ -286,8 +366,11 @@ export type MonthlyRow = {
  * - 以 start_date 或 created_date 落在月份內的 CONFIRMED/ARRIVED 產品為主
  * - 空月份（兩邊都是 0）也會有一列，前端自己要不要濾
  */
-export function monthlyBreakdown(sinceYm: string, untilYm: string): MonthlyRow[] {
-  const d = db();
+export function monthlyBreakdownDb(
+  d: DatabaseSyncType,
+  sinceYm: string,
+  untilYm: string
+): MonthlyRow[] {
 
   const byCreated = d.prepare(
     `SELECT SUBSTR(b.created_date, 1, 7) ym,
@@ -337,12 +420,21 @@ export function monthlyBreakdown(sinceYm: string, untilYm: string): MonthlyRow[]
   return out;
 }
 
+export async function monthlyBreakdown(sinceYm: string, untilYm: string): Promise<MonthlyRow[]> {
+  const { d, close } = await readDb();
+  try {
+    return monthlyBreakdownDb(d, sinceYm, untilYm);
+  } finally {
+    close();
+  }
+}
+
 /** 給 UI 顯示「資料同步到什麼時候」用。 */
-export function syncStatus() {
-  const state = db().prepare("SELECT value FROM sync_state WHERE key = ?").get("last_sync") as
+export function syncStatusDb(d: DatabaseSyncType) {
+  const state = d.prepare("SELECT value FROM sync_state WHERE key = ?").get("last_sync") as
     | { value: string }
     | undefined;
-  const agg = db().prepare(
+  const agg = d.prepare(
     "SELECT COUNT(*) AS c, MIN(created_date) AS min, MAX(created_date) AS max FROM bookings"
   ).get() as { c: number; min: string | null; max: string | null };
   return {
@@ -351,4 +443,13 @@ export function syncStatus() {
     firstBooking: agg.min ?? null,
     lastBooking: agg.max ?? null,
   };
+}
+
+export async function syncStatus() {
+  const { d, close } = await readDb();
+  try {
+    return syncStatusDb(d);
+  } finally {
+    close();
+  }
 }

@@ -32,7 +32,7 @@ export async function POST() {
 
   running = true;
   const startedAt = Date.now();
-  const script = path.join(process.cwd(), "scripts", "sync-meepshop.mjs");
+  const script = path.join(/*turbopackIgnore: true*/ process.cwd(), "scripts", "sync-meepshop.mjs");
 
   try {
     const { stdout } = await new Promise<{ stdout: string }>((resolve, reject) => {

@@ -61,6 +61,7 @@ BOKUN_SECRET_KEY=<同上>
 - **關鍵欄位**：`creationDate`（訂單建立日，ms epoch）、`channel.channelType`＋`channel.title`（來源歸因）、`salesSegment`（DIRECT_OFFLINE / DIRECT_ONLINE / DIRECT_ONLINE_PAYMENT_LINK）、`customerInvoice.totalDueAsMoney.amount`（該支付金額，當「營收」）、`customerInvoice.totalAsMoney`（原價）、`paidAmountAsMoney`（實收）、`productBookings[].status`（CONFIRMED / CANCELLED / REJECTED / ARRIVED）、`productBookings[].startDate`（活動出發日）。
 - **判定「有效訂單」**：`productBookings` 至少一支狀態為 CONFIRMED 或 ARRIVED；全數 CANCELLED / REJECTED 才算取消。`isCountable()` 在 `src/lib/bokun.ts`。
 - 一筆 booking 可含多支 productBooking（多天不同行程），所以有兩張表：`bookings` 與 `booking_products`。產品排行用 `booking_products` group by product_id；訂單去重用 booking_id set 避免多產品被算兩次。
+- **分享給朋友**：不要在本機 `.env.local` 設 `SHARE_MODE`。公開部署只開 `/bokun`、要用私密連結，步驟與環境變數在 repo 根目錄 `SHARE.md`。
 
 ```
 HQRENTAL_BASE_URL=<HQ 開通 API 時給的區域網址，例如 https://api-america-3.caagcrm.com/api>

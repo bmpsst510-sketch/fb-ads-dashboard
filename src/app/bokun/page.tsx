@@ -6,6 +6,7 @@ import {
   ComposedChart, Bar, Line,
 } from "recharts";
 import { fmtNum, fmtPct, presetRange, iso } from "@/lib/format";
+import { useShareMode } from "@/components/ShareMode";
 
 /** 上一期：跟目前區間同長度、緊接在前面。與其他頁一致。 */
 function previousRange(r: { since: string; until: string }) {
@@ -97,6 +98,7 @@ const REV_HEX = "#34d399"; // emerald-400
 const BKG_HEX = "#fbbf24"; // amber-400
 
 export default function BokunPage() {
+  const shareMode = useShareMode();
   // Bokun 資料涵蓋 2025-12 起、且很多是未來出發的行程 —— 預設拉「近 90 天」更容易看到內容
   const [range, setRange] = useState(() => presetRange("90d"));
   const [preset, setPreset] = useState("90d");
@@ -230,11 +232,16 @@ export default function BokunPage() {
               阿拉斯加行程訂單 · 每日趨勢 / 產品排行 / 來源歸因
               {sync?.lastSync && (
                 <span className="text-slate-600 ml-2">
-                  · 資料同步：{new Date(sync.lastSync).toLocaleString("zh-TW", { hour12: false })}
+                  · {shareMode ? "資料時間" : "資料同步"}：{new Date(sync.lastSync).toLocaleString("zh-TW", { hour12: false })}
                   （共 {fmtNum(sync.count)} 筆訂單）
                 </span>
               )}
             </p>
+            {shareMode ? (
+              <p className="mt-2 text-xs text-slate-500">
+                數字大約每小時自動向 Bokun 更新。
+              </p>
+            ) : (
             <div className="mt-2 flex items-center gap-2 flex-wrap">
               <button
                 onClick={runSync}
@@ -264,6 +271,7 @@ export default function BokunPage() {
                 </span>
               )}
             </div>
+            )}
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
             {PRESETS.map((p) => (
@@ -359,10 +367,14 @@ export default function BokunPage() {
           <div className="rounded-xl border border-rose-900 bg-rose-950/40 text-rose-300 px-4 py-3 text-sm mb-5">
             <div className="font-medium">載入失敗</div>
             <div className="mt-1 text-rose-400/90 font-mono text-xs break-all">{error}</div>
-            <div className="mt-2 text-rose-300/80">
-              若是找不到 DB，請先執行 <code>npm run sync:bokun</code>；
-              若是 401/簽章錯誤，確認 <code>.env.local</code> 的 BOKUN_ACCESS_KEY / BOKUN_SECRET_KEY。
-            </div>
+            {shareMode ? (
+              <div className="mt-2 text-rose-300/80">請稍後再試一次。若一直失敗，把這個畫面轉給網站主人。</div>
+            ) : (
+              <div className="mt-2 text-rose-300/80">
+                若是找不到 DB，請先執行 <code>npm run sync:bokun</code>；
+                若是 401/簽章錯誤，確認 <code>.env.local</code> 的 BOKUN_ACCESS_KEY / BOKUN_SECRET_KEY。
+              </div>
+            )}
           </div>
         )}
 
@@ -453,9 +465,11 @@ export default function BokunPage() {
                           background: "#0f172a", border: "1px solid #334155",
                           borderRadius: 12, color: "#e2e8f0",
                         }}
-                        formatter={(v: number, name: string) =>
-                          name === "營收" ? [money(v), name] : [fmtNum(v), name]
-                        }
+                        formatter={(v, name) => {
+                          const n = typeof v === "number" ? v : Number(v) || 0;
+                          const label = String(name ?? "");
+                          return label === "營收" ? [money(n), label] : [fmtNum(n), label];
+                        }}
                       />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
                       <Area
@@ -693,11 +707,15 @@ function MonthlyCompareSection({
                     borderRadius: 12,
                     color: "#e2e8f0",
                   }}
-                  formatter={(v: number, name: string) =>
-                    name === "ROAS"
-                      ? [v == null ? "—" : `${v.toFixed(1)}x`, name]
-                      : [fmtTwd(v), name]
-                  }
+                  formatter={(v, name) => {
+                    const label = String(name ?? "");
+                    if (label === "ROAS") {
+                      const n = typeof v === "number" ? v : Number(v);
+                      return [v == null || Number.isNaN(n) ? "—" : `${n.toFixed(1)}x`, label];
+                    }
+                    const n = typeof v === "number" ? v : Number(v) || 0;
+                    return [fmtTwd(n), label];
+                  }}
                 />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 {/* 廣告花費刻意不畫在 chart 上：跟下單金額差 ~50 倍，同 Y 軸會被壓成一條線。

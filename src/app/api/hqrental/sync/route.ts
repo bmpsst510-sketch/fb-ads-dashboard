@@ -29,7 +29,7 @@ export async function GET(_req: NextRequest) {
 
   inFlight = true;
   const enc = new TextEncoder();
-  const script = path.join(process.cwd(), "scripts", "sync-hqrental.mjs");
+  const script = path.join(/*turbopackIgnore: true*/ process.cwd(), "scripts", "sync-hqrental.mjs");
 
   const stream = new ReadableStream({
     start(controller) {

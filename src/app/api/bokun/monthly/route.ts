@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { monthlyBreakdown } from "@/lib/bokun";
 import { alaskaMonthlySpend, USD_TO_TWD } from "@/lib/meta-alaska-ads";
+import { SHARE_COOKIE, isShareMode } from "@/lib/share-gate";
+import { denyUnlessShareReader, jsonHeaders, publicError } from "@/lib/share-guard";
 
 export const dynamic = "force-dynamic";
-// Meta call 每次打，大約 2-5 秒；給 60 秒 buffer。
+// Meta call 每次打，大約 2-5 秒。分享站第一次還要向 Bokun 拉快照，給 60 秒 buffer。
 export const maxDuration = 60;
 
 /**
@@ -13,12 +15,21 @@ export const maxDuration = 60;
  * 兩邊失敗分開處理 —— Meta 掛掉不應該讓 Bokun 數字也看不到。
  */
 export async function GET(req: NextRequest) {
+  const locked = denyUnlessShareReader(req.cookies.get(SHARE_COOKIE)?.value);
+  if (locked) return locked;
+
   const sp = req.nextUrl.searchParams;
   const since = sp.get("since") || "2026-01";
   const until = sp.get("until") || "2027-12";
 
   // Bokun：失敗直接回 500（本地 SQLite 失敗代表沒同步過，沒救）
-  const bokun = monthlyBreakdown(since, until);
+  let bokun;
+  try {
+    bokun = await monthlyBreakdown(since, until);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "unknown";
+    return NextResponse.json({ error: publicError(msg) }, { status: 500, headers: jsonHeaders() });
+  }
 
   // Meta：失敗不擋，把錯誤訊息回給前端讓 UI 可以淡化顯示
   let ads: Awaited<ReturnType<typeof alaskaMonthlySpend>> | null = null;
@@ -26,7 +37,10 @@ export async function GET(req: NextRequest) {
   try {
     ads = await alaskaMonthlySpend(since, until);
   } catch (e) {
-    adsError = e instanceof Error ? e.message : "unknown";
+    const msg = e instanceof Error ? e.message : "unknown";
+    // Don't tell visitors which server env var is missing.
+    adsError = isShareMode() ? "廣告花費暫時無法顯示" : msg;
+    if (isShareMode()) console.error("share-mode ads error:", msg);
   }
 
   const adsMap = new Map((ads?.rows ?? []).map((r) => [r.ym, r]));
@@ -53,11 +67,14 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  return NextResponse.json({
-    rows,
-    fxRate: USD_TO_TWD,
-    adsAccountId: "act_1096200495023692",
-    alaskaCampaignIds: ads?.campaignIds ?? [],
-    adsError,
-  });
+  return NextResponse.json(
+    {
+      rows,
+      fxRate: USD_TO_TWD,
+      adsAccountId: "act_1096200495023692",
+      alaskaCampaignIds: ads?.campaignIds ?? [],
+      adsError,
+    },
+    { headers: jsonHeaders() }
+  );
 }
