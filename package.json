@@ -2,23 +2,34 @@
   "name": "fb-ads-dashboard",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "sync:meepshop": "node scripts/sync-meepshop.mjs",
+    "sync:meepshop:full": "node scripts/sync-meepshop.mjs --full",
+    "sync:attribution": "node scripts/sync-attribution.mjs",
+    "sync:hqrental": "node scripts/sync-hqrental.mjs",
+    "sync:bokun": "node scripts/sync-bokun.mjs"
   },
   "dependencies": {
+    "@google-analytics/data": "^5.2.2",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
+    "google-auth-library": "^10.6.2",
     "next": "16.2.3",
+    "open": "^11.0.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "recharts": "^3.8.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^24.13.3",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
