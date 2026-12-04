@@ -33,6 +33,12 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env*
 
+# credentials
+service-account.json
+
+# meepShop 本地鏡像資料庫（可用 npm run sync:meepshop 重建）
+/data
+
 # vercel
 .vercel
 

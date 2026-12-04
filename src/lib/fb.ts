@@ -161,6 +161,8 @@ function mergeRows(rows: ReturnType<typeof normalize>[], params: InsightsParams)
       e.purchases += r.purchases;
       e.purchaseValue += r.purchaseValue;
       e.addToCart += r.addToCart;
+      e.messagingConversations += r.messagingConversations;
+      e.messagingFirstReply += r.messagingFirstReply;
     }
   }
   // Recompute derived metrics
@@ -170,6 +172,7 @@ function mergeRows(rows: ReturnType<typeof normalize>[], params: InsightsParams)
     e.cpm = e.impressions ? (e.spend / e.impressions) * 1000 : 0;
     e.roas = e.spend ? e.purchaseValue / e.spend : 0;
     e.cpa = e.purchases ? e.spend / e.purchases : 0;
+    e.costPerMsgConv = e.messagingConversations ? e.spend / e.messagingConversations : 0;
   }
   return [...map.values()];
 }
@@ -215,12 +218,24 @@ function normalize(r: any) {
     "offsite_conversion.fb_pixel_add_to_cart",
   ];
 
+  const MSG_CONV_TYPES = [
+    "messaging_conversation_started_7d",
+    "onsite_conversion.messaging_conversation_started_7d",
+  ];
+  const MSG_REPLY_TYPES = [
+    "messaging_first_reply",
+    "onsite_conversion.messaging_first_reply",
+  ];
+
   const purchases = pickAction(r.actions, PURCHASE_TYPES);
   const purchaseValue = pickAction(r.action_values, PURCHASE_TYPES);
   const addToCart = pickAction(r.actions, ATC_TYPES);
+  const messagingConversations = pickAction(r.actions, MSG_CONV_TYPES);
+  const messagingFirstReply = pickAction(r.actions, MSG_REPLY_TYPES);
 
   const roas = purchases > 0 && spend > 0 ? purchaseValue / spend : 0;
   const cpa = purchases > 0 ? spend / purchases : 0;
+  const costPerMsgConv = messagingConversations > 0 ? spend / messagingConversations : 0;
 
   return {
     account_id: r.account_id,
@@ -252,6 +267,9 @@ function normalize(r: any) {
     addToCart,
     roas,
     cpa,
+    messagingConversations,
+    messagingFirstReply,
+    costPerMsgConv,
   };
 }
 
